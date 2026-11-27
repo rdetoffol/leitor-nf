@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Preço Real</title>
+<link rel="manifest" href="manifest.json"><meta name="theme-color" content="#0f766e">
+<link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png">
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js" defer></script>
+<style>
+:root{--bg:#f6f7f8;--c:#fff;--t:#14202b;--m:#6b7785;--p:#0f766e;--b:#e3e7ea;--up:#c2410c;--dn:#15803d}
+@media(prefers-color-scheme:dark){:root{--bg:#0e1418;--c:#18212a;--t:#e8eef2;--m:#8a97a3;--p:#2dd4bf;--b:#26323d;--up:#fb923c;--dn:#4ade80}}
+*{box-sizing:border-box}body{margin:0;font:15px system-ui,sans-serif;background:var(--bg);color:var(--t);padding-bottom:76px}
+header{padding:calc(env(safe-area-inset-top) + 14px) 16px 6px;font-weight:700;font-size:20px;max-width:640px;margin:auto}
+main{padding:0 14px;max-width:640px;margin:auto}
+.card{background:var(--c);border:1px solid var(--b);border-radius:12px;padding:12px;margin:10px 0}
+button,.btn{background:var(--p);color:var(--c);border:0;border-radius:10px;padding:10px 14px;font:inherit;font-weight:600;cursor:pointer;display:inline-block;text-align:center}
+.g{background:transparent!important;color:var(--p)!important;border:1px solid var(--p)}
+input,textarea{width:100%;padding:9px;border:1px solid var(--b);border-radius:8px;background:var(--bg);color:var(--t);font:inherit}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--c);border-top:1px solid var(--b);padding-bottom:env(safe-area-inset-bottom)}
+nav button{flex:1;background:none;color:var(--m);border-radius:0;font-size:12px;padding:10px 0}nav button.on{color:var(--p)}
+.row{display:flex;gap:8px}.row>*{flex:1;min-width:0}
+.m{color:var(--m);font-size:12px}.up{color:var(--up)}.dn{color:var(--dn)}
+.k{display:flex;justify-content:space-between;gap:8px;align-items:center}
+label small{display:block;color:var(--m);font-size:11px;margin-bottom:2px}
+summary{cursor:pointer}details>div{margin-top:8px}
+table{width:100%;border-collapse:collapse}td,th{padding:5px 2px;text-align:right;border-bottom:1px solid var(--b)}td:first-child,th:first-child{text-align:left}
+.big{font-size:26px;font-weight:700}
+</style></head><body>
+<header>🧾 Preço Real</header>
+<main>
+<section id="v0">
+ <div class="card"><b>Nova nota</b>
+  <p class="m">Fotografe o cupom (NFC-e) reto e bem iluminado. Você confere e corrige antes de salvar.</p>
+  <div class="row"><label class="btn">📷 Câmera<input type="file" accept="image/*" capture="environment" hidden onchange="ocr(this.files[0])"></label>
+  <label class="btn g">🖼 Galeria<input type="file" accept="image/*" hidden onchange="ocr(this.files[0])"></label></div>
+  <p id="st" class="m"></p>
+  <details><summary class="m">Ou cole o texto da nota</summary><div><textarea id="tx" rows="5"></textarea><button style="margin-top:6px" onclick="fromText($('#tx').value)">Interpretar</button></div></details>
+ </div><div id="dr"></div>
+</section>
+<section id="v1" hidden></section>
+<section id="v2" hidden></section>
+<section id="v3" hidden></section>
+</main>
+<nav><button onclick="go(0)">📷<br>Escanear</button><button onclick="go(1)">🧾<br>Notas</button><button onclick="go(2)">🛒<br>Produtos</button><button onclick="go(3)">📈<br>Inflação</button></nav>
+<script>
+const $=s=>document.querySelector(s),LS='pr_notas';
+let notas=JSON.parse(localStorage.getItem(LS)||'[]'),draft=null;
+const save=()=>localStorage.setItem(LS,JSON.stringify(notas));
+const brl=n=>(+n||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+const esc=s=>String(s).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');
+const fd=d=>d.split('-').reverse().join('/'),fm=m=>m.slice(5)+'/'+m.slice(2,4);
+const num=s=>{s=String(s);if(s.includes(','))s=s.replace(/\./g,'').replace(',','.');return parseFloat(s)||0};
+const pct=(a,b)=>{const v=(a/b-1)*100,c=v>0.05?'up':v<-0.05?'dn':'';return `<span class="${c}">${v>0?'+':''}${v.toFixed(1).replace('.',',')}%</span>`};
+// ---- tamanho / preço por base (kg, L, un)
+const SZ='(?:(\\d+)\\s*x\\s*)?(\\d+(?:[.,]\\d+)?)\\s*(kg|gr?|lt?|ml|und?)\\b';
+function psz(s){const m=String(s).toLowerCase().match(new RegExp(SZ));if(!m)return{v:1,b:'un'};
+ const v=num(m[2])*(+m[1]||1),u=m[3];
+ if(u=='kg')return{v,b:'kg'};if(u[0]=='g')return{v:v/1000,b:'kg'};
+ if(u=='ml')return{v:v/1000,b:'L'};if(u[0]=='l')return{v,b:'L'};return{v,b:'un'}}
+const nk=d=>d.toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(new RegExp(SZ,'gi'),' ').replace(/[^A-Z ]/g,' ').replace(/\s+/g,' ').trim();
+const pbs=i=>{const z=psz(i.s);return brl(i.p/z.v)+' / '+z.b};
+// ---- leitura da nota
+async function ocr(f){if(!f)return;$('#st').textContent='Carregando leitor…';
+ try{const r=await Tesseract.recognize(f,'por',{logger:m=>{if(m.status=='recognizing text')$('#st').textContent='Lendo… '+Math.round(m.progress*100)+'%'}});fromText(r.data.text)}
+ catch(e){$('#st').textContent='Falha no OCR (precisa de internet na 1ª vez): '+e.message}}
+function parse(txt){
+ const L=txt.split('\n').map(x=>x.trim()).filter(Boolean);let data='',it=[],pend='';
+ const dm=txt.match(/(\d{2})[\/.-](\d{2})[\/.-](\d{4})/);if(dm)data=`${dm[3]}-${dm[2]}-${dm[1]}`;
+ const emp=L.find(l=>/ltda|s\.?a\.?\b|eireli|mercado|atacad|farm|drog|padaria|\bme\b/i.test(l)&&!/cnpj|consumidor/i.test(l))||L[0]||'';
+ const skip=/total|troco|dinheiro|cart[aãoõ]|cnpj|ie:|cpf|desconto|tributo|valor pago|forma|qtd\.? total|nfc|chave|protocolo|consumidor|\bvia\b|pix/i;
+ const clean=d=>d.replace(/^\s*\d{1,3}\s+/,'').replace(/\b\d{8,14}\b/g,'').replace(/\s+/g,' ').trim();
+ for(const l of L){if(skip.test(l))continue;
+  const ms=[...l.matchAll(/\d{1,3}(?:\.\d{3})*,\d{2,3}\b/g)];
+  if(!ms.length){if(/[a-z]{3}/i.test(l))pend=l;continue}
+  const tot=num(ms[ms.length-1][0]);let q=1,p=tot,s='',d;
+  const m=l.match(/(\d+(?:[,.]\d+)?)\s*(un|kg|l|pc|cx|lt|g)?\s*[xX*]\s*(\d{1,3}(?:\.\d{3})*,\d{2,3})/i);
+  if(m){q=num(m[1])||1;p=num(m[3]);if(/kg/i.test(m[2]||''))s='1kg';d=clean(l.slice(0,m.index))}
+  else d=clean(l.slice(0,ms[0].index));
+  if((d.length<3||!/[a-z]{3}/i.test(d))&&pend)d=clean(pend);
+  pend='';if(d.length<3||!/[a-z]{3}/i.test(d))continue;
+  if(!s)s=(d.match(new RegExp(SZ,'i'))||[''])[0];
+  it.push({d,q,p,s})}
+ return{emp,data:data||new Date().toISOString().slice(0,10),it}}
+function fromText(t){draft=parse(t);draft.raw=t;
+ $('#st').textContent=draft.it.length?`${draft.it.length} itens encontrados — confira abaixo.`:'Não achei itens; adicione manualmente.';rS()}
+function up(x,k,v){draft.it[x][k]=k=='s'?v:num(v);$('#u'+x).textContent=pbs(draft.it[x])}
+function rS(){const d=draft;if(!d){$('#dr').innerHTML='';return}
+ $('#dr').innerHTML=`<div class="card"><div class="row"><label><small>Empresa</small><input value="${esc(d.emp)}" oninput="draft.emp=this.value"></label><label style="max-width:150px"><small>Data</small><input type="date" value="${d.data}" oninput="draft.data=this.value"></label></div></div>`
+ +d.it.map((i,x)=>`<div class="card"><input value="${esc(i.d)}" placeholder="Produto" oninput="draft.it[${x}].d=this.value"><div class="row" style="margin-top:6px"><label><small>Qtd</small><input type="number" step="any" inputmode="decimal" value="${i.q}" oninput="up(${x},'q',this.value)"></label><label><small>Preço unit.</small><input type="number" step="any" inputmode="decimal" value="${i.p}" oninput="up(${x},'p',this.value)"></label><label><small>Tamanho</small><input value="${esc(i.s)}" placeholder="500g, 1L, 12un" oninput="up(${x},'s',this.value)"></label></div><div class="k" style="margin-top:6px"><b id="u${x}">${pbs(i)}</b><button class="g" onclick="draft.it.splice(${x},1);rS()">Remover</button></div></div>`).join('')
+ +`<div class="row"><button class="g" onclick="draft.it.push({d:'',q:1,p:0,s:''});rS()">+ Item</button><button onclick="sv()">Salvar nota</button></div>
+ <details class="card"><summary class="m">Texto lido</summary><pre style="white-space:pre-wrap;font-size:11px">${esc(d.raw||'')}</pre></details>`}
+function sv(){const it=draft.it.filter(i=>i.d.trim()&&i.p>0);if(!it.length)return alert('Nenhum item válido.');
+ notas.push({id:Date.now(),emp:draft.emp||'Sem nome',data:draft.data,it});save();draft=null;$('#st').textContent='';$('#tx').value='';rS();go(1)}
+// ---- notas
+function rN(){$('#v1').innerHTML=`<div class="row" style="margin:10px 0"><button class="g" onclick="exp()">Exportar backup</button><label class="btn g">Importar<input type="file" accept=".json" hidden onchange="imp(this.files[0])"></label></div>`
+ +(notas.length?[...notas].sort((a,b)=>b.data.localeCompare(a.data)).map(n=>`<div class="card k"><div><b>${esc(n.emp)}</b><div class="m">${fd(n.data)} · ${n.it.length} itens</div></div><div style="text-align:right"><b>${brl(n.it.reduce((s,i)=>s+i.p*i.q,0))}</b><br><button class="g" style="padding:2px 8px;font-size:12px" onclick="del(${n.id})">Excluir</button></div></div>`).join(''):'<p class="m">Nenhuma nota ainda.</p>')}
+function del(id){if(confirm('Excluir esta nota?')){notas=notas.filter(n=>n.id!=id);save();rN()}}
+function exp(){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(notas)],{type:'application/json'}));a.download='precoreal-backup.json';a.click()}
+async function imp(f){if(!f)return;try{const x=JSON.parse(await f.text()),ids=new Set(notas.map(n=>n.id));notas=notas.concat(x.filter(n=>!ids.has(n.id)));save();rN()}catch(e){alert('Arquivo inválido')}}
+// ---- agregação
+function agg(){const P={};notas.forEach(n=>n.it.forEach(i=>{const z=psz(i.s),k=nk(i.d);if(!k)return;const id=k+'|'+z.b;(P[id]=P[id]||{k,b:z.b,h:[]}).h.push({m:n.data.slice(0,7),d:n.data,e:n.emp,pb:i.p/z.v,g:i.p*i.q})}));return P}
+function mm(p){const o={};p.h.forEach(x=>{const r=o[x.m]=o[x.m]||{s:0,n:0,g:0};r.s+=x.pb;r.n++;r.g+=x.g});for(const m in o)o[m].pb=o[m].s/o[m].n;return o}
+function rP(){$('#v2').innerHTML=`<div class="card"><input id="q" placeholder="Buscar produto…" oninput="pl()"></div><div id="pl"></div>`;pl()}
+function pl(){const f=nk($('#q').value||''),P=Object.values(agg()).filter(p=>p.k.includes(f)).sort((a,b)=>a.k.localeCompare(b.k));
+ $('#pl').innerHTML=P.length?P.map(p=>{const M=mm(p),ks=Object.keys(M).sort(),l=M[ks.at(-1)].pb;
+  return `<details class="card"><summary><div class="k"><div><b>${esc(p.k)}</b><div class="m">${p.h.length} compra(s)</div></div><div style="text-align:right"><b>${brl(l)}/${p.b}</b><div class="m">${ks.length>1?'mês ant. '+pct(l,M[ks.at(-2)].pb)+' · início '+pct(l,M[ks[0]].pb):'—'}</div></div></div></summary>
+  <div><table>${[...p.h].sort((a,b)=>b.d.localeCompare(a.d)).map(x=>`<tr><td>${fd(x.d)}</td><td>${esc(x.e).slice(0,22)}</td><td>${brl(x.pb)}/${p.b}</td></tr>`).join('')}</table></div></details>`}).join(''):'<p class="m">Nenhum produto ainda.</p>'}
+// ---- inflação pessoal (índice encadeado, ponderado pelo gasto do mês anterior)
+function idx(P){const ms=[...new Set(P.flatMap(p=>p.h.map(x=>x.m)))].sort(),M=P.map(mm);let v=100;const o=[{m:ms[0],v,n:0}];
+ for(let i=1;i<ms.length;i++){let a=0,w=0,n=0;M.forEach(r=>{const x=r[ms[i-1]],y=r[ms[i]];if(x&&y){a+=x.g*y.pb/x.pb;w+=x.g;n++}});if(w)v*=a/w;o.push({m:ms[i],v,n})}return o}
+function chart(a){if(a.length<2)return'';const W=320,H=120,mn=Math.min(...a.map(x=>x.v))-1,mx=Math.max(...a.map(x=>x.v))+1;
+ const pts=a.map((x,i)=>`${(i/(a.length-1)*(W-20)+10).toFixed(1)},${(H-10-(x.v-mn)/(mx-mn)*(H-20)).toFixed(1)}`).join(' ');
+ return `<svg viewBox="0 0 ${W} ${H}" width="100%"><polyline points="${pts}" fill="none" stroke="var(--p)" stroke-width="2.5" stroke-linejoin="round"/></svg>`}
+function rI(){const P=Object.values(agg()),a=P.length?idx(P):[];
+ if(a.length<2){$('#v3').innerHTML='<div class="card"><b>Sem dados suficientes</b><p class="m">Salve notas de pelo menos 2 meses diferentes com produtos repetidos para calcular sua inflação.</p></div>';return}
+ const tot=a.at(-1).v-100,avg=(Math.pow(a.at(-1).v/100,1/(a.length-1))-1)*100,f=n=>(n>0?'+':'')+n.toFixed(2).replace('.',',')+'%';
+ const ch=P.map(p=>{const M=mm(p),ks=Object.keys(M).sort();return ks.length>1?{k:p.k,b:p.b,v:(M[ks.at(-1)].pb/M[ks[0]].pb-1)*100,a:M[ks[0]].pb,z:M[ks.at(-1)].pb}:null}).filter(Boolean).sort((x,y)=>y.v-x.v);
+ const lst=l=>l.map(c=>`<tr><td>${esc(c.k).slice(0,24)}</td><td>${brl(c.a)}→${brl(c.z)}/${c.b}</td><td>${pct(c.z,c.a)}</td></tr>`).join('');
+ $('#v3').innerHTML=`<div class="card"><div class="m">Inflação acumulada (${fm(a[0].m)} → ${fm(a.at(-1).m)})</div><div class="big ${tot>0?'up':'dn'}">${f(tot)}</div><div class="m">Média mensal: ${f(avg)}</div>${chart(a)}</div>
+ <div class="card"><b>Mês a mês</b><table><tr><th>Mês</th><th>Índice</th><th>Var.</th><th>Itens comp.</th></tr>${a.map((x,i)=>`<tr><td>${fm(x.m)}</td><td>${x.v.toFixed(1)}</td><td>${i?pct(x.v,a[i-1].v):'—'}</td><td>${x.n||'—'}</td></tr>`).join('')}</table></div>
+ <div class="card"><b>Maiores altas</b><table>${lst(ch.filter(c=>c.v>0).slice(0,5))}</table></div>
+ <div class="card"><b>Maiores quedas</b><table>${lst(ch.filter(c=>c.v<0).slice(-5).reverse())}</table></div>
+ <p class="m">Preços comparados por kg, litro ou unidade. O índice usa só produtos comprados em meses consecutivos, ponderados pelo seu gasto.</p>`}
+// ---- navegação
+const V=[rS,rN,rP,rI];
+function go(i){[0,1,2,3].forEach(j=>{$('#v'+j).hidden=j!=i;document.querySelectorAll('nav button')[j].classList.toggle('on',j==i)});V[i]()}
+go(0);
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js');
+</script></body></html>
