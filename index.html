@@ -14,7 +14,7 @@ main{padding:0 14px;max-width:640px;margin:auto}
 .card{background:var(--c);border:1px solid var(--b);border-radius:12px;padding:12px;margin:10px 0}
 button,.btn{background:var(--p);color:var(--c);border:0;border-radius:10px;padding:10px 14px;font:inherit;font-weight:600;cursor:pointer;display:inline-block;text-align:center}
 .g{background:transparent!important;color:var(--p)!important;border:1px solid var(--p)}
-input,textarea{width:100%;padding:9px;border:1px solid var(--b);border-radius:8px;background:var(--bg);color:var(--t);font:inherit}
+input,textarea,select{width:100%;padding:9px;border:1px solid var(--b);border-radius:8px;background:var(--bg);color:var(--t);font:inherit}
 nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--c);border-top:1px solid var(--b);padding-bottom:env(safe-area-inset-bottom)}
 nav button{flex:1;background:none;color:var(--m);border-radius:0;font-size:12px;padding:10px 0}nav button.on{color:var(--p)}
 .row{display:flex;gap:8px}.row>*{flex:1;min-width:0}
@@ -33,6 +33,12 @@ table{width:100%;border-collapse:collapse}td,th{padding:5px 2px;text-align:right
   <div class="row"><label class="btn">📷 Câmera<input type="file" accept="image/*" capture="environment" hidden onchange="ocr(this.files[0])"></label>
   <label class="btn g">🖼 Galeria<input type="file" accept="image/*" hidden onchange="ocr(this.files[0])"></label></div>
   <p id="st" class="m"></p>
+  <details open><summary class="m">⚙ Leitura por IA (recomendado)</summary><div>
+   <label><small>Provedor</small><select id="pv" onchange="pvCh()"><option value="g">Gemini (tem plano grátis)</option><option value="c">Claude</option></select></label>
+   <label><small>Chave de API</small><input id="ky" type="password" placeholder="cole a chave aqui" onchange="cfgSave()"></label>
+   <label><small>Modelo</small><input id="md" onchange="cfgSave()"></label>
+   <p class="m">A chave fica salva só neste celular. Sem chave, o app usa o OCR local (menos preciso).</p>
+  </div></details>
   <details><summary class="m">Ou cole o texto da nota</summary><div><textarea id="tx" rows="5"></textarea><button style="margin-top:6px" onclick="fromText($('#tx').value)">Interpretar</button></div></details>
  </div><div id="dr"></div>
 </section>
@@ -59,27 +65,48 @@ function psz(s){const m=String(s).toLowerCase().match(new RegExp(SZ));if(!m)retu
 const nk=d=>d.toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(new RegExp(SZ,'gi'),' ').replace(/[^A-Z ]/g,' ').replace(/\s+/g,' ').trim();
 const pbs=i=>{const z=psz(i.s);return brl(i.p/z.v)+' / '+z.b};
 // ---- leitura da nota
-async function ocr(f){if(!f)return;$('#st').textContent='Carregando leitor…';
+const DM={g:'gemini-3.6-flash',c:'claude-haiku-5-5'};
+let cfg=JSON.parse(localStorage.getItem('pr_cfg')||'{}');
+function cfgLoad(){$('#pv').value=cfg.p||'g';$('#ky').value=cfg.k||'';$('#md').value=cfg.m||DM[cfg.p||'g']}
+function cfgSave(){cfg={p:$('#pv').value,k:$('#ky').value.trim(),m:$('#md').value.trim()};localStorage.setItem('pr_cfg',JSON.stringify(cfg))}
+function pvCh(){$('#md').value=DM[$('#pv').value];cfgSave()}
+function b64(f){return new Promise((ok,no)=>{const im=new Image();im.onload=()=>{const k=Math.min(1,1800/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=im.width*k;c.height=im.height*k;c.getContext('2d').drawImage(im,0,0,c.width,c.height);ok(c.toDataURL('image/jpeg',.85).split(',')[1])};im.onerror=no;im.src=URL.createObjectURL(f)})}
+const PR=`Você lê cupons fiscais brasileiros (NFC-e, SAT, cupom fiscal). Extraia os dados da imagem e responda SOMENTE com JSON, sem texto extra, neste formato:
+{"empresa":"nome do estabelecimento","data":"AAAA-MM-DD","itens":[{"descricao":"nome do produto, sem códigos","qtd":1,"preco_unit":0.00,"tamanho":"350ml"}]}
+Regras: "qtd" e "preco_unit" são exatamente os da linha do item (ex.: 12UN x 4,59 -> qtd 12, preco_unit 4.59). "tamanho" é o conteúdo de UMA unidade vendida pelo preço unitário, conforme o nome (300g, 350ml, 1,5L). Se o item é vendido por peso (KG), tamanho "1kg" e preco_unit é o preço por kg. Se o nome não informa tamanho, use "". Ano com 4 dígitos. Ignore totais, troco, impostos e pagamento. Use ponto como separador decimal.`;
+async function ia(f){const d=await b64(f);let t;
+ if(cfg.p=='c'){const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers:{'content-type':'application/json','x-api-key':cfg.k,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},body:JSON.stringify({model:cfg.m,max_tokens:3000,messages:[{role:'user',content:[{type:'image',source:{type:'base64',media_type:'image/jpeg',data:d}},{type:'text',text:PR}]}]})});
+  const j=await r.json();if(!r.ok)throw new Error(j.error?.message||r.status);t=j.content.map(x=>x.text||'').join('')}
+ else{const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${cfg.m}:generateContent`,{method:'POST',headers:{'content-type':'application/json','x-goog-api-key':cfg.k},body:JSON.stringify({contents:[{parts:[{inline_data:{mime_type:'image/jpeg',data:d}},{text:PR}]}],generationConfig:{temperature:0,responseMimeType:'application/json'}})});
+  const j=await r.json();if(!r.ok)throw new Error(j.error?.message||r.status);t=j.candidates[0].content.parts.map(x=>x.text||'').join('')}
+ const o=JSON.parse(t.replace(/```json|```/g,'').trim());
+ draft={emp:o.empresa||'',data:/^\d{4}-\d{2}-\d{2}$/.test(o.data)?o.data:new Date().toISOString().slice(0,10),it:(o.itens||[]).map(i=>({d:i.descricao||'',q:+i.qtd||1,p:+i.preco_unit||0,s:i.tamanho||''})),raw:t};
+ $('#st').textContent=`${draft.it.length} itens lidos por IA — confira abaixo.`;rS()}
+async function ocr(f){if(!f)return;
+ if(cfg.k){$('#st').textContent='Lendo com IA…';try{await ia(f);return}catch(e){alert('A leitura por IA falhou: '+e.message+'\nVou tentar o OCR local.')}}
+ $('#st').textContent='Carregando leitor…';
  try{const r=await Tesseract.recognize(f,'por',{logger:m=>{if(m.status=='recognizing text')$('#st').textContent='Lendo… '+Math.round(m.progress*100)+'%'}});fromText(r.data.text)}
  catch(e){$('#st').textContent='Falha no OCR (precisa de internet na 1ª vez): '+e.message}}
 function parse(txt){
  const L=txt.split('\n').map(x=>x.trim()).filter(Boolean);let data='',it=[],pend='';
  const dm=txt.match(/(\d{2})[\/.-](\d{2})[\/.-](\d{4})/);if(dm)data=`${dm[3]}-${dm[2]}-${dm[1]}`;
  const emp=L.find(l=>/ltda|s\.?a\.?\b|eireli|mercado|atacad|farm|drog|padaria|\bme\b/i.test(l)&&!/cnpj|consumidor/i.test(l))||L[0]||'';
- const skip=/total|troco|dinheiro|cart[aãoõ]|cnpj|ie:|cpf|desconto|tributo|valor pago|forma|qtd\.? total|nfc|chave|protocolo|consumidor|\bvia\b|pix/i;
+ const skip=/total|troco|dinheiro|cart[aãoõ]|cnpj|ie:|cpf|desconto|tributo|valor pago|forma|qtd\.? total|nfc|chave|protocolo|consumidor|\bvia\b|pix|valor a pagar|trib|pdv|fonte|peso|autoriza|s[ée]rie|consulte|http|documento|avenida|fone/i;
  const clean=d=>d.replace(/^\s*\d{1,3}\s+/,'').replace(/\b\d{8,14}\b/g,'').replace(/\s+/g,' ').trim();
  for(const l of L){if(skip.test(l))continue;
   const ms=[...l.matchAll(/\d{1,3}(?:\.\d{3})*,\d{2,3}\b/g)];
   if(!ms.length){if(/[a-z]{3}/i.test(l))pend=l;continue}
   const tot=num(ms[ms.length-1][0]);let q=1,p=tot,s='',d;
   const m=l.match(/(\d+(?:[,.]\d+)?)\s*(un|kg|l|pc|cx|lt|g)?\s*[xX*]\s*(\d{1,3}(?:\.\d{3})*,\d{2,3})/i);
-  if(m){q=num(m[1])||1;p=num(m[3]);if(/kg/i.test(m[2]||''))s='1kg';d=clean(l.slice(0,m.index))}
+  const m2=l.match(/^\s*(\d+(?:[,.]\d+)?)\s*(un|kg|l|pc|cx|lt|g)\s+(\d{1,3}(?:\.\d{3})*,\d{2,3})\s+(\d{1,3}(?:\.\d{3})*,\d{2,3})\s*$/i);
+  if(m2&&pend){q=num(m2[1])||1;p=num(m2[3]);if(/kg/i.test(m2[2]))s='1kg';d=clean(pend)}
+  else if(m){q=num(m[1])||1;p=num(m[3]);if(/kg/i.test(m[2]||''))s='1kg';d=clean(l.slice(0,m.index))}
   else d=clean(l.slice(0,ms[0].index));
   if((d.length<3||!/[a-z]{3}/i.test(d))&&pend)d=clean(pend);
   pend='';if(d.length<3||!/[a-z]{3}/i.test(d))continue;
   if(!s)s=(d.match(new RegExp(SZ,'i'))||[''])[0];
   it.push({d,q,p,s})}
- return{emp,data:data||new Date().toISOString().slice(0,10),it}}
+ return{emp,data:(data&&Math.abs(+data.slice(0,4)-new Date().getFullYear())<=2)?data:new Date().toISOString().slice(0,10),it}}
 function fromText(t){draft=parse(t);draft.raw=t;
  $('#st').textContent=draft.it.length?`${draft.it.length} itens encontrados — confira abaixo.`:'Não achei itens; adicione manualmente.';rS()}
 function up(x,k,v){draft.it[x][k]=k=='s'?v:num(v);$('#u'+x).textContent=pbs(draft.it[x])}
@@ -123,6 +150,6 @@ function rI(){const P=Object.values(agg()),a=P.length?idx(P):[];
 // ---- navegação
 const V=[rS,rN,rP,rI];
 function go(i){[0,1,2,3].forEach(j=>{$('#v'+j).hidden=j!=i;document.querySelectorAll('nav button')[j].classList.toggle('on',j==i)});V[i]()}
-go(0);
+cfgLoad();go(0);
 if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js');
 </script></body></html>
